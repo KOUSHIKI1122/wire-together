@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wire Together: watch neurons learn to connect</title>
+<meta name="description" content="A paper-and-ink toy about Hebbian learning. Fire neurons close together in time and watch them wire up.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,700;1,9..144,500&family=DM+Sans:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#f3ead8;--ink:#1f1a17;--dim:#6d6254;--butter:#f6c453;--pink:#f08fa6;--sage:#9fc7a3;--sky:#8fb8e8;--peach:#f2a65a;
+  --serif:"Fraunces","Iowan Old Style",Georgia,serif;--sans:"DM Sans","Avenir Next",system-ui,sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--paper);color:var(--ink);font:500 15px/1.5 var(--sans)}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.5;mix-blend-mode:multiply;
+  background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' seed='3'/><feColorMatrix values='0 0 0 0 .45  0 0 0 0 .35  0 0 0 0 .2  0 0 0 .22 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>")}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:pointer}
+.title{position:fixed;left:clamp(18px,3vw,40px);top:clamp(14px,2.4vw,30px);pointer-events:none}
+.title h1{font:700 clamp(40px,7vw,92px)/.92 var(--serif);margin:0;letter-spacing:-.025em;font-variation-settings:"opsz" 144}
+.title h1 i{font-weight:500}
+.title svg{display:block;margin-top:6px;width:min(300px,50vw)}
+.note{position:fixed;left:clamp(18px,3vw,40px);bottom:clamp(18px,3vw,36px);max-width:300px;padding:16px 18px;background:#fffaf0;border:2px solid var(--ink);border-radius:14px;box-shadow:5px 5px 0 var(--ink);transform:rotate(-1.2deg)}
+.note p{margin:0 0 10px;font-size:14.5px}.note p:last-child{margin:0}
+.note b{font-family:var(--serif);font-size:17px}
+.stats{position:fixed;right:clamp(18px,3vw,40px);top:clamp(14px,2.4vw,30px);display:flex;gap:14px;transform:rotate(1.5deg)}
+.stat{background:var(--butter);border:2px solid var(--ink);border-radius:14px;padding:8px 16px;box-shadow:4px 4px 0 var(--ink);text-align:center;min-width:92px}
+.stat:nth-child(2){background:var(--pink)}
+.stat b{display:block;font:700 30px/1 var(--serif);font-variant-numeric:tabular-nums}.stat span{font-size:12.5px}
+.tools{position:fixed;right:clamp(18px,3vw,40px);bottom:clamp(18px,3vw,36px);display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;max-width:min(520px,60vw)}
+button{font:700 14px/1 var(--sans);color:var(--ink);background:#fffaf0;border:2px solid var(--ink);border-radius:999px;padding:12px 18px;cursor:pointer;box-shadow:3px 3px 0 var(--ink);transition:transform .12s,box-shadow .12s,background .15s}
+button:hover{transform:translate(-2px,-2px);box-shadow:5px 5px 0 var(--ink);background:var(--sage)}
+button:active{transform:translate(2px,2px);box-shadow:0 0 0 var(--ink)}
+button:focus-visible{outline:3px solid var(--sky);outline-offset:3px}
+@media (max-width:700px){.note{display:none}.stats{top:auto;bottom:150px;right:16px;left:16px;justify-content:center}.tools{left:16px;right:16px;max-width:none;justify-content:center;bottom:16px}.title svg{display:none}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="A garden of hand-drawn neurons. Click a neuron to fire it."></canvas>
+<header class="title"><h1>Wire<br><i>Together</i></h1>
+  <svg viewBox="0 0 300 16" aria-hidden="true"><path d="M3 10 C40 2, 70 14, 110 7 S190 3, 230 9 S280 12, 297 5" fill="none" stroke="#1f1a17" stroke-width="3" stroke-linecap="round"/></svg></header>
+<aside class="note">
+  <p><b>Neurons that fire together wire together.</b></p>
+  <p>Click one neuron, then a neighbour a moment later. Their connection grows thicker each time. Connections you stop using fade away.</p>
+  <p>Click empty paper to plant a new neuron.</p>
+</aside>
+<div class="stats" aria-live="polite"><div class="stat"><b id="nS">0</b><span>synapses</span></div><div class="stat"><b id="nF">0</b><span>times fired</span></div></div>
+<div class="tools"><button id="idle" aria-pressed="true">Dreaming: on</button><button id="png">Save drawing</button><button id="csv">Download wiring (CSV)</button><button id="reset">Start over</button></div>
+
+<script>
+const cv = document.getElementById('c'), g = cv.getContext('2d'), $ = id => document.getElementById(id);
+const INK = '#1f1a17', FILLS = ['#f6c453', '#f08fa6', '#9fc7a3', '#8fb8e8', '#f2a65a'], PAPER = '#f3ead8';
+let W, H, dpr = 1, t = 0, fires = 0, dreaming = true;
+const neurons = [], syn = new Map(), signals = [], rings = [];
+const rnd = (a, b) => a + Math.random() * (b - a);
+function fit(){ dpr = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); }
+addEventListener('resize', fit); fit();
+
+function plant(x, y){
+  const k = neurons.length, r = rnd(20, 30);
+  neurons.push({ id:k, bx:x, by:y, x, y, r, col:FILLS[k % FILLS.length], ph:rnd(0, 7), last:-1e9, glow:0,
+    wob:Array.from({ length:14 }, () => rnd(-.09, .09)), dend:Array.from({ length:5 }, () => ({ a:rnd(0, 6.28), l:rnd(.7, 1.5) })) });
+}
+function seed(){ neurons.length = 0; syn.clear(); signals.length = 0; fires = 0;
+  const n = Math.max(9, Math.min(15, Math.round(W * H / 70000)));
+  for (let k = 0, tries = 0; k < n && tries < 600; tries++){ const x = rnd(90, W - 90), y = rnd(150, H - 110);
+    if (neurons.every(o => Math.hypot(o.bx - x, o.by - y) > 130)){ plant(x, y); k++; } } }
+seed();
+
+const key = (a, b) => a < b ? a + '-' + b : b + '-' + a;
+function fire(n, gen){
+  n.glow = 1; fires++; rings.push({ x:n.x, y:n.y, r:n.r, a:1 });
+  // Hebb: any neuron that fired a moment ago gets a stronger link to this one
+  neurons.forEach(o => { if (o === n) return; const dt = t - o.last;
+    if (dt > 0 && dt < .9 && Math.hypot(o.x - n.x, o.y - n.y) < 620){ const k = key(o.id, n.id), s = syn.get(k) || { a:o.id, b:n.id, w:0 };
+      s.w = Math.min(1, s.w + .1 * (1 - dt / .9) + .03); syn.set(k, s); } });
+  n.last = t;
+  // pass the signal on along strong links
+  syn.forEach(s => { if (s.w < .18) return; const other = s.a === n.id ? s.b : s.b === n.id ? s.a : -1; if (other < 0) return;
+    if (gen < 3 && (gen === 0 || Math.random() < s.w)) signals.push({ from:n.id, to:other, p:0, w:s.w, gen:gen + 1 }); });
+}
+function pick(x, y){ let best = null, bd = 1e9; neurons.forEach(n => { const d = Math.hypot(n.x - x, n.y - y); if (d < n.r * 1.6 && d < bd){ best = n; bd = d; } }); return best; }
+cv.addEventListener('pointerdown', e => { const n = pick(e.clientX, e.clientY); if (n) fire(n, 0); else if (neurons.length < 40) plant(e.clientX, e.clientY); });
+
+function blob(n){ g.beginPath(); const pts = n.wob.length;
+  for (let k = 0; k <= pts; k++){ const a = k / pts * Math.PI * 2, r = n.r * (1 + n.wob[k % pts] + n.glow * .12), x = n.x + Math.cos(a) * r, y = n.y + Math.sin(a) * r;
+    k ? g.lineTo(x, y) : g.moveTo(x, y); } g.closePath(); }
+function curve(a, b, w){
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, bend = len * .14 * Math.sin(a.id * 1.7 + b.id);
+  const cx = mx - dy / len * bend, cy = my + dx / len * bend; return { cx, cy };
+}
+function frame(){
+  t += 1 / 60; g.clearRect(0, 0, W, H);
+  neurons.forEach(n => { n.x = n.bx + Math.sin(t * .5 + n.ph) * 9; n.y = n.by + Math.cos(t * .42 + n.ph * 1.3) * 9; n.glow *= .93; });
+  if (dreaming && Math.random() < .006 && neurons.length) fire(neurons[Math.floor(Math.random() * neurons.length)], 0);
+  // synapses
+  g.lineCap = 'round';
+  syn.forEach((s, k) => { s.w *= .9993; if (s.w < .03){ syn.delete(k); return; }
+    const a = neurons[s.a], b = neurons[s.b], { cx, cy } = curve(a, b, s.w);
+    g.strokeStyle = INK; g.lineWidth = 1 + s.w * 7; g.beginPath(); g.moveTo(a.x, a.y); g.quadraticCurveTo(cx, cy, b.x, b.y); g.stroke();
+    if (s.w > .45){ g.strokeStyle = PAPER; g.lineWidth = (s.w - .35) * 5; g.beginPath(); g.moveTo(a.x, a.y); g.quadraticCurveTo(cx, cy, b.x, b.y); g.stroke(); } });
+  // dendrites and bodies
+  neurons.forEach(n => { g.strokeStyle = INK; g.lineWidth = 2;
+    n.dend.forEach(d => { const x1 = n.x + Math.cos(d.a) * n.r * (1.5 + d.l), y1 = n.y + Math.sin(d.a) * n.r * (1.5 + d.l);
+      g.beginPath(); g.moveTo(n.x + Math.cos(d.a) * n.r * .9, n.y + Math.sin(d.a) * n.r * .9);
+      g.quadraticCurveTo(n.x + Math.cos(d.a + .5) * n.r * 1.7, n.y + Math.sin(d.a + .5) * n.r * 1.7, x1, y1); g.stroke(); });
+    blob(n); g.fillStyle = n.col; g.fill(); g.lineWidth = 2.6; g.stroke();
+    g.fillStyle = INK; g.beginPath(); g.arc(n.x - n.r * .22, n.y - n.r * .1, 2.4, 0, 7); g.arc(n.x + n.r * .22, n.y - n.r * .1, 2.4, 0, 7); g.fill();   // tiny face, because why not
+    g.beginPath(); g.arc(n.x, n.y + n.r * .12, n.r * .22 + n.glow * 3, .15 * Math.PI, .85 * Math.PI); g.lineWidth = 2; g.stroke(); });
+  // rings and travelling signals
+  for (let k = rings.length - 1; k >= 0; k--){ const r = rings[k]; r.r += 2.2; r.a -= .025; if (r.a <= 0){ rings.splice(k, 1); continue; }
+    g.strokeStyle = `rgba(31,26,23,${r.a})`; g.lineWidth = 2; g.beginPath(); g.arc(r.x, r.y, r.r, 0, 7); g.stroke(); }
+  for (let k = signals.length - 1; k >= 0; k--){ const s = signals[k], a = neurons[s.from], b = neurons[s.to]; s.p += .022;
+    if (s.p >= 1){ signals.splice(k, 1); if (t - b.last > .35) fire(b, s.gen); continue; }
+    const { cx, cy } = curve(a, b, s.w), u = s.p, x = (1 - u) * (1 - u) * a.x + 2 * (1 - u) * u * cx + u * u * b.x, y = (1 - u) * (1 - u) * a.y + 2 * (1 - u) * u * cy + u * u * b.y;
+    g.fillStyle = '#fffaf0'; g.strokeStyle = INK; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 5.5, 0, 7); g.fill(); g.stroke(); }
+  $('nS').textContent = [...syn.values()].filter(s => s.w > .1).length; $('nF').textContent = fires;
+  requestAnimationFrame(frame);
+}
+frame();
+
+$('idle').onclick = e => { dreaming = !dreaming; e.target.textContent = 'Dreaming: ' + (dreaming ? 'on' : 'off'); e.target.setAttribute('aria-pressed', dreaming); };
+$('reset').onclick = () => { seed(); };
+$('png').onclick = () => { const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height; const x = c.getContext('2d');
+  x.fillStyle = PAPER; x.fillRect(0, 0, c.width, c.height); x.drawImage(cv, 0, 0); c.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'wire-together.png'; a.click(); }); };
+$('csv').onclick = () => { const rows = ['neuron_a,neuron_b,weight', ...[...syn.values()].filter(s => s.w > .05).map(s => `${s.a},${s.b},${s.w.toFixed(3)}`)];
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.join('\n')], { type:'text/csv' })); a.download = 'wire_together_synapses.csv'; a.click(); };
+</script>
+</body>
+</html>
